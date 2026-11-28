@@ -3,7 +3,7 @@ package net.extrasensors.watch.domain
 import kotlin.math.abs
 import kotlin.math.sqrt
 
-data class HrvResult(val rmssdMs: Double, val meanHr: Double, val beats: Int)
+data class HrvResult(val rmssdMs: Double, val meanHr: Double, val beats: Int, val accepted: List<Int> = emptyList())
 
 /**
  * RMSSD a partir dos intervalos entre batimentos (IBI, ms) já marcados como válidos pelo sensor.
@@ -30,7 +30,7 @@ object Hrv {
         }
         if (accepted.size < MIN_BEATS || diffs.size < MIN_BEATS - 1) return null
         val rmssd = sqrt(diffs.sumOf { it * it } / diffs.size)
-        return HrvResult(rmssd, 60_000.0 / accepted.average(), accepted.size)
+        return HrvResult(rmssd, 60_000.0 / accepted.average(), accepted.size, accepted.toList())
     }
 }
 

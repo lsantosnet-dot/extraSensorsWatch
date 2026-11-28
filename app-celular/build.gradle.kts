@@ -18,8 +18,8 @@ android {
         applicationId = "net.extrasensors.watch"
         minSdk = 29
         targetSdk = 37
-        versionCode = 5
-        versionName = "1.4"
+        versionCode = 6
+        versionName = "1.5"
     }
 
     signingConfigs {
@@ -72,6 +72,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.play.services)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.work.runtime.ktx)
+    implementation(libs.health.connect)
 
     implementation(libs.room.runtime)
     implementation(libs.room.ktx)

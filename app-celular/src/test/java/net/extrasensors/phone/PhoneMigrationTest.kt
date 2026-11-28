@@ -16,7 +16,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36])
 class PhoneMigrationTest {
     @Test
-    fun `migra v1 para v2 preservando dados`() {
+    fun `migra v1 ate v3 preservando dados`() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val name = "phone-migration-test.db"
         ctx.deleteDatabase(name)
@@ -35,8 +35,10 @@ class PhoneMigrationTest {
         val room = PhoneDatabase.create(ctx, name)
         runBlocking {
             assertEquals(1, room.dao().allSkin().size)
-            room.dao().upsertHrv(listOf(HrvRow(5, 40.0, 60.0, 60, 60_000)))
-            assertEquals(1, room.dao().allHrv().size)
+            room.dao().upsertHrv(listOf(HrvRow(5, 40.0, 60.0, 60, 60_000, context = 2, stressIndex = 9.0, ibis = "800,850")))
+            assertEquals(listOf(800, 850), room.dao().allHrv().single().ibiList())
+            room.dao().addTag(net.extrasensors.phone.data.DayTagRow(100, "Álcool"))
+            assertEquals(1, room.dao().allTags().size)
         }
         room.close()
     }

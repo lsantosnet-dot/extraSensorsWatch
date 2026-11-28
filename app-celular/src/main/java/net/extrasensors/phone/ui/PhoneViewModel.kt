@@ -35,10 +35,26 @@ import java.time.ZoneId
 data class SunUi(val points: List<SunPoint>, val summary: SunSummary)
 data class SkinUi(val points: List<SkinPoint>, val summary: SkinSummary?)
 data class StressUi(
+    /** Recuperação diária (HRV noturna ou manual) com a faixa pessoal. */
     val hrv: List<net.extrasensors.phone.stats.HrvPoint>,
     val hrvSummary: net.extrasensors.phone.stats.HrvSummary,
+    /** Checagens automáticas diurnas (índice de estresse e EDA). */
+    val stress: List<net.extrasensors.phone.stats.StressPoint>,
+    /** Todas as medições do período, para o detalhe (tacograma e histograma). */
+    val measurements: List<net.extrasensors.phone.data.HrvRow>,
     val eda: List<net.extrasensors.phone.stats.EdaSessionSummary>,
 )
+data class HealthUi(
+    val status: net.extrasensors.phone.health.HealthConnect.Status,
+    val granted: Boolean,
+    val nights: List<net.extrasensors.phone.stats.SleepNight> = emptyList(),
+    val bp: List<net.extrasensors.phone.stats.BpReading> = emptyList(),
+    val restingHr: List<Pair<Long, Long>> = emptyList(),
+    /** Recuperação (HRV) da manhã de cada data, para cruzar com o sono. */
+    val recovery: Map<LocalDate, Double> = emptyMap(),
+    val error: String? = null,
+)
+
 data class StatusUi(
     val watchName: String?,
     val lastSyncAt: Long,
@@ -93,18 +109,86 @@ class PhoneViewModel(private val g: PhoneGraph) : ViewModel() {
         val from = p.from(zone)
         val to = p.to(zone)
         combine(
-            dao.hrv(from - 7 * 86_400_000L, to),
+            dao.hrv(from - 31 * 86_400_000L, to),
             dao.edaSessions(from, to),
             dao.edaPointsForSessions(from, to),
         ) { h, s, pts ->
-            val series = net.extrasensors.phone.stats.StressStats.hrvSeries(h, from, to)
+            val series = net.extrasensors.phone.stats.StressDaily.recoverySeries(h, from, to, zone)
             StressUi(
                 series,
                 net.extrasensors.phone.stats.StressStats.hrvSummary(series),
+                net.extrasensors.phone.stats.StressDaily.stressSeries(h, from, to),
+                h.filter { it.timeMillis in from until to },
                 net.extrasensors.phone.stats.StressStats.edaSessions(s, pts, System.currentTimeMillis()),
             )
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** Sono, pressão e FC de repouso do Health Connect no período. */
+    val health = MutableStateFlow<HealthUi?>(null)
+
+    fun refreshHealth() {
+        viewModelScope.launch {
+            val ctx = g.context
+            val st = net.extrasensors.phone.health.HealthConnect.status(ctx)
+            if (st != net.extrasensors.phone.health.HealthConnect.Status.AVAILABLE) {
+                health.value = HealthUi(st, false); return@launch
+            }
+            val granted = runCatching { net.extrasensors.phone.health.HealthConnect.granted(ctx) }.getOrDefault(emptySet())
+            if (!granted.containsAll(net.extrasensors.phone.health.HealthConnect.PERMISSIONS)) {
+                health.value = HealthUi(st, false); return@launch
+            }
+            val p = period.value
+            // Sono: começa na véspera do primeiro dia, para pegar a noite que termina nele.
+            val from = p.from(zone) - 86_400_000L
+            val to = p.to(zone)
+            health.value = try {
+                val sessions = net.extrasensors.phone.health.HealthConnect.sleep(ctx, from, to)
+                val nights = net.extrasensors.phone.stats.HealthStats.nights(sessions, zone)
+                    .filter { it.date in p.firstDay..p.lastDay }
+                val hrv = dao.hrvSince(p.from(zone) - 86_400_000L)
+                HealthUi(
+                    st, true, nights,
+                    net.extrasensors.phone.health.HealthConnect.bloodPressure(ctx, p.from(zone) - 90 * 86_400_000L, to),
+                    net.extrasensors.phone.health.HealthConnect.restingHr(ctx, p.from(zone), to),
+                    net.extrasensors.phone.stats.StressDaily.dailyRecovery(hrv, zone),
+                )
+            } catch (t: Throwable) {
+                HealthUi(st, true, error = "Falha ao ler o Health Connect: ${t.message}")
+            }
+        }
+    }
+
+    init {
+        viewModelScope.launch { period.collect { refreshHealth() } }
+    }
+
+    /** Hoje: energia, estresse e conselho (independe do filtro de período). */
+    val today: StateFlow<net.extrasensors.phone.stats.TodayStress?> = run {
+        val now = System.currentTimeMillis()
+        dao.hrv(now - 45 * 86_400_000L, now + 86_400_000L).map {
+            net.extrasensors.phone.stats.StressDaily.today(it, today(), zone, System.currentTimeMillis())
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    }
+
+    /** Etiquetas de hoje e de ontem. */
+    val recentTags: StateFlow<List<net.extrasensors.phone.data.DayTagRow>> =
+        dao.tagsSince(today().minusDays(1).toEpochDay()).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    fun toggleTag(day: LocalDate, tag: String, on: Boolean) {
+        viewModelScope.launch {
+            val row = net.extrasensors.phone.data.DayTagRow(day.toEpochDay(), tag)
+            if (on) dao.addTag(row) else dao.removeTag(row)
+        }
+    }
+
+    /** Efeito de cada etiqueta na recuperação da manhã seguinte (90 dias). */
+    val tagEffects: StateFlow<List<net.extrasensors.phone.stats.TagEffect>> = run {
+        val now = System.currentTimeMillis()
+        combine(dao.hrv(now - 100 * 86_400_000L, now + 86_400_000L), dao.tagsSince(today().minusDays(100).toEpochDay())) { h, t ->
+            net.extrasensors.phone.stats.StressDaily.tagEffects(h, t, today(), zone)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    }
 
     /** Resumo dos últimos 7 dias (independe do filtro de período). */
     val weekly: StateFlow<net.extrasensors.phone.stats.WeeklyReport?> = run {
@@ -191,9 +275,16 @@ class PhoneViewModel(private val g: PhoneGraph) : ViewModel() {
                 writeText("horario,celsius\n" + dao.allSkin().joinToString("") { "${iso(it.timeMillis)},${num(it.celsius)}\n" })
             },
             File(dir, "hrv.csv").apply {
-                writeText("horario,rmssd_ms,fc_media_bpm,batimentos,duracao_s\n" + dao.allHrv().joinToString("") {
-                    "${iso(it.timeMillis)},${num(it.rmssdMs)},${num(it.meanHr)},${it.beats},${it.durationMs / 1000}\n"
-                })
+                writeText("horario,tipo,rmssd_ms,sdnn_ms,pnn50,indice_estresse,fc_media_bpm,batimentos,duracao_s,eda_picos_min,eda_media_us\n" +
+                    dao.allHrv().joinToString("") {
+                        val tipo = when (it.context) { 1 -> "noturna"; 2 -> "estresse"; else -> "manual" }
+                        "${iso(it.timeMillis)},$tipo,${num(it.rmssdMs)},${it.sdnnMs?.let(::num) ?: ""},${it.pnn50?.let(::num) ?: ""}," +
+                            "${it.stressIndex?.let(::num) ?: ""},${num(it.meanHr)},${it.beats},${it.durationMs / 1000}," +
+                            "${it.edaPeaksPerMin?.let(::num) ?: ""},${it.edaMean?.let(::num) ?: ""}\n"
+                    })
+            },
+            File(dir, "etiquetas.csv").apply {
+                writeText("dia,etiqueta\n" + dao.allTags().joinToString("") { "${LocalDate.ofEpochDay(it.epochDay)},${it.tag}\n" })
             },
             File(dir, "eda_sessoes.csv").apply {
                 writeText("inicio,fim,origem\n" + dao.allEdaSessions().joinToString("") {

@@ -93,4 +93,52 @@ class SharedTest {
         assertNull(HrvStats.baseline(m.take(2), now))
         assertNull(HrvStats.baseline(m, now + 20 * day))
     }
+
+    @Test
+    fun `codec v3 com metricas e IBIs`() {
+        val h = HrvMeasurement(1_000, 42.5, 61.2, 58, 60_000, HrvContext.DAY, 50.1, 21.0, 9.5, listOf(800, 850, 1200), 2.5, 3.1)
+        val p = SyncPayload(emptyList(), emptyList(), emptyList(), emptyList(), hrv = listOf(h))
+        assertEquals(p, SyncCodec.decode(SyncCodec.encode(p)))
+        // v2 continua legível (sem as métricas novas).
+        val v2 = SyncCodec.decode(SyncCodec.encode(p, version = 2)).hrv.single()
+        assertEquals(HrvMeasurement(1_000, 42.5, 61.2, 58, 60_000), v2)
+    }
+
+    @Test
+    fun `metricas no dominio do tempo`() {
+        val ibis = List(60) { if (it % 2 == 0) 800 else 900 }
+        val m = HrvMetricsCalc.compute(ibis)!!
+        assertEquals(100.0, m.pnn50, 1e-9) // todas as diferenças são de 100 ms
+        assertEquals(50.4, m.sdnnMs, 0.1)
+        // Bins 800–849 e 900–949, 50% cada; Mo = 0,825 s; MxDMn = 0,1 s → √(50/(2·0,825·0,1)) ≈ 17,4
+        assertEquals(17.4, m.stressIndex, 0.1)
+        assertNull(HrvMetricsCalc.compute(List(10) { 800 }))
+    }
+
+    @Test
+    fun `percentil pessoal e energia`() {
+        val z = java.time.ZoneId.of("America/Sao_Paulo")
+        val today = java.time.LocalDate.of(2026, 11, 28)
+        val nights = (1..10).associate { today.minusDays(it.toLong()) to 40.0 + it } + (today to 45.5)
+        assertEquals(50, HrvDaily.energy(nights, today)) // 5 de 10 noites abaixo de 45,5
+        assertNull(HrvDaily.energy(nights.filterKeys { it >= today.minusDays(3) }, today))
+        assertNull(HrvDaily.percentile(1.0, listOf(1.0, 2.0)))
+        val ms = (0 until 12).map {
+            HrvMeasurement(1_000_000L + it * 3_600_000L, 40.0, 60.0, 60, 60_000, HrvContext.DAY, stressIndex = 8.0 + it)
+        }
+        assertEquals(100, HrvDaily.stress(ms, Long.MAX_VALUE)) // a última é a mais alta
+        val night = listOf(
+            HrvMeasurement(today.atTime(2, 0).atZone(z).toInstant().toEpochMilli(), 40.0, 55.0, 60, 60_000, HrvContext.NIGHT),
+            HrvMeasurement(today.atTime(3, 0).atZone(z).toInstant().toEpochMilli(), 60.0, 55.0, 60, 60_000, HrvContext.NIGHT),
+            HrvMeasurement(today.atTime(4, 0).atZone(z).toInstant().toEpochMilli(), 50.0, 55.0, 60, 60_000, HrvContext.NIGHT),
+        )
+        assertEquals(50.0, HrvDaily.nightly(night, z)[today]!!, 1e-9)
+    }
+
+    @Test
+    fun `conselho do dia`() {
+        assertTrue(DailyAdvice.forRecovery(HrvStatus.BELOW, null).startsWith("Recuperação baixa"))
+        assertTrue(DailyAdvice.forRecovery(null, 90).startsWith("Bem recuperado"))
+        assertTrue(DailyAdvice.forRecovery(HrvStatus.NORMAL, 50).startsWith("Recuperação dentro"))
+    }
 }

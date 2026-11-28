@@ -49,6 +49,24 @@ data class HrvRow(
     val meanHr: Double,
     val beats: Int,
     val durationMs: Long,
+    /** 0 = manual, 1 = automática noturna, 2 = automática diurna (checagem de estresse). */
+    @androidx.room.ColumnInfo(defaultValue = "0") val context: Int = 0,
+    val sdnnMs: Double? = null,
+    val pnn50: Double? = null,
+    val stressIndex: Double? = null,
+    /** Intervalos aceitos (ms), separados por vírgula. */
+    val ibis: String? = null,
+    val edaPeaksPerMin: Double? = null,
+    val edaMean: Double? = null,
+) {
+    fun ibiList(): List<Int> = ibis?.split(',')?.mapNotNull { it.toIntOrNull() }.orEmpty()
+}
+
+/** Etiqueta de um dia ("Álcool", "Dormi mal"…), para ver o efeito na recuperação. */
+@Entity(tableName = "day_tag", primaryKeys = ["epochDay", "tag"])
+data class DayTagRow(
+    val epochDay: Long,
+    val tag: String,
 )
 
 @Entity(tableName = "eda_session")
@@ -78,6 +96,14 @@ interface PhoneDao {
     @Upsert suspend fun upsertHrv(rows: List<HrvRow>)
     @Upsert suspend fun upsertEdaSessions(rows: List<EdaSessionRow>)
     @Upsert suspend fun upsertEdaPoints(rows: List<EdaPointRow>)
+    @Upsert suspend fun addTag(t: DayTagRow)
+    @androidx.room.Delete suspend fun removeTag(t: DayTagRow)
+
+    @Query("SELECT * FROM day_tag WHERE epochDay >= :fromDay ORDER BY epochDay")
+    fun tagsSince(fromDay: Long): Flow<List<DayTagRow>>
+
+    @Query("SELECT * FROM day_tag ORDER BY epochDay")
+    suspend fun allTags(): List<DayTagRow>
 
     @Query("SELECT * FROM hrv WHERE timeMillis >= :from AND timeMillis < :to ORDER BY timeMillis")
     fun hrv(from: Long, to: Long): Flow<List<HrvRow>>
@@ -87,6 +113,9 @@ interface PhoneDao {
 
     @Query("SELECT * FROM eda_point WHERE sessionStart >= :from AND sessionStart < :to ORDER BY timeMillis")
     fun edaPointsForSessions(from: Long, to: Long): Flow<List<EdaPointRow>>
+
+    @Query("SELECT * FROM hrv WHERE timeMillis >= :from ORDER BY timeMillis")
+    suspend fun hrvSince(from: Long): List<HrvRow>
 
     @Query("SELECT * FROM hrv ORDER BY timeMillis")
     suspend fun allHrv(): List<HrvRow>
@@ -131,9 +160,9 @@ interface PhoneDao {
 @Database(
     entities = [
         SunBucketRow::class, SunDayRow::class, SkinRow::class, SunscreenRow::class, UvRow::class,
-        HrvRow::class, EdaSessionRow::class, EdaPointRow::class,
+        HrvRow::class, EdaSessionRow::class, EdaPointRow::class, DayTagRow::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class PhoneDatabase : RoomDatabase() {
@@ -160,7 +189,23 @@ abstract class PhoneDatabase : RoomDatabase() {
             }
         }
 
+        /** v2 → v3: HRV com contexto, métricas e IBIs; etiquetas dos dias. */
+        val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `hrv` ADD COLUMN `context` INTEGER NOT NULL DEFAULT 0")
+                listOf("sdnnMs", "pnn50", "stressIndex", "edaPeaksPerMin", "edaMean").forEach {
+                    db.execSQL("ALTER TABLE `hrv` ADD COLUMN `$it` REAL")
+                }
+                db.execSQL("ALTER TABLE `hrv` ADD COLUMN `ibis` TEXT")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `day_tag` (`epochDay` INTEGER NOT NULL, `tag` TEXT NOT NULL, " +
+                        "PRIMARY KEY(`epochDay`, `tag`))"
+                )
+            }
+        }
+
         fun create(context: Context, name: String = "phone.db"): PhoneDatabase =
-            Room.databaseBuilder(context, PhoneDatabase::class.java, name).addMigrations(MIGRATION_1_2).build()
+            Room.databaseBuilder(context, PhoneDatabase::class.java, name)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
     }
 }

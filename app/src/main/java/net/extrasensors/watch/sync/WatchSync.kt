@@ -92,7 +92,14 @@ object WatchSync {
                 skin = g.db.skin().after(ack.skinTime, MAX_ROWS).map { SkinReading(it.timeMillis, it.celsius) },
                 applications = sun.applicationsAfter(ack.applicationTime, MAX_ROWS).map { SunscreenApplication(it.timeMillis) },
                 hrv = g.db.stress().hrvAfter(ack.hrvTime, MAX_ROWS)
-                    .map { HrvMeasurement(it.timeMillis, it.rmssdMs, it.meanHr, it.beats, it.durationMs) },
+                    .map {
+                        HrvMeasurement(
+                            it.timeMillis, it.rmssdMs, it.meanHr, it.beats, it.durationMs, it.context,
+                            it.sdnnMs, it.pnn50, it.stressIndex,
+                            it.ibis?.split(',')?.mapNotNull { v -> v.toIntOrNull() }.orEmpty(),
+                            it.edaPeaksPerMin, it.edaMean,
+                        )
+                    },
                 edaSessions = g.db.stress().sessionsUpdatedAfter(ack.edaSessionUpdatedAt, MAX_ROWS)
                     .map { EdaSession(it.startedAt, it.endedAt, it.source, it.updatedAt) },
                 edaPoints = g.db.stress().pointsAfter(ack.edaPointTime, MAX_ROWS)

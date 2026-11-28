@@ -99,6 +99,9 @@ Também há uma **complicação "Sol"** para o mostrador, com o tempo desde o pr
 - **GPS:** calibra a altitude sem internet, pelo botão ou ao iniciar uma Subida.
 - **No celular:** aba **Estresse** com os gráficos de HRV e de EDA, e CSVs no "Exportar CSV".
 
+- **Automático (relógio 1.7):** sem apertar nada, o relógio mede a HRV de madrugada (recuperação) e de hora em hora durante o dia (estresse, com EDA), sempre em repouso. De manhã, chega uma notificação com energia, situação e conselho do dia.
+- **Celular 1.5:** energia e estresse em % (percentis pessoais), etiquetas do dia e o efeito delas na recuperação, detalhe de cada medição, e abas **Sono** e **Pressão** pelo Health Connect.
+
 Detalhes em [`docs/SPEC-estresse.md`](docs/SPEC-estresse.md).
 
 ## Decisões técnicas

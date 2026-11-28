@@ -31,9 +31,12 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DateRangePicker
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import java.time.LocalDate
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -63,6 +66,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.background
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
 import net.extrasensors.phone.phoneGraph
@@ -162,17 +166,21 @@ private fun Screen(vm: PhoneViewModel) {
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState()),
         ) {
-            PrimaryTabRow(selectedTabIndex = tab) {
+            PrimaryScrollableTabRow(selectedTabIndex = tab, edgePadding = 8.dp) {
                 Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Sol") })
                 Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Pele") })
                 Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("Estresse") })
+                Tab(selected = tab == 3, onClick = { tab = 3 }, text = { Text("Sono") })
+                Tab(selected = tab == 4, onClick = { tab = 4 }, text = { Text("Pressão") })
             }
             PeriodSelector(vm)
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 when (tab) {
                     0 -> SunTab(vm)
                     1 -> SkinTab(vm)
-                    else -> StressTab(vm)
+                    2 -> StressTab(vm)
+                    3 -> SleepTab(vm)
+                    else -> PressureTab(vm)
                 }
                 StatusCard(
                     vm,
@@ -393,31 +401,53 @@ private fun StressTab(vm: PhoneViewModel) {
     var session by remember(period) { mutableStateOf<Long?>(null) }
     val u = ui ?: return
     val s = u.hrvSummary
+    TodayCard(vm)
+    TagsCard(vm)
     WeeklyCard(vm)
     HowToCard()
     StatGrid(
         listOf(
-            Triple("HRV (última)", s.last?.let { "${num(it.rmssdMs, 0)} ms" } ?: "—", s.last?.status?.label),
-            Triple("Média no período", s.meanRmssd?.let { "${num(it, 0)} ms" } ?: "—", s.meanHr?.let { "FC média ${num(it, 0)} bpm" }),
-            Triple("Medições de HRV", "${s.count}", null),
+            Triple("Recuperação (última)", s.last?.let { "${num(it.rmssdMs, 0)} ms" } ?: "—", s.last?.status?.label),
+            Triple("Média no período", s.meanRmssd?.let { "${num(it, 0)} ms" } ?: "—", null),
+            Triple("Checagens de estresse", "${u.stress.size}", u.stress.takeIf { it.isNotEmpty() }?.let { "índice médio ${num(it.map { p -> p.stressIndex }.average(), 1)}" }),
             Triple("Sessões de EDA", "${u.eda.size}", null),
         )
     )
-    ChartCard("HRV (RMSSD) e sua faixa dos 7 dias anteriores") {
+    ChartCard("Recuperação: HRV da noite e sua faixa dos 7 dias anteriores") {
         if (u.hrv.isEmpty()) {
-            Empty("Sem medições de HRV neste período. Meça 1 min no relógio, sempre no mesmo horário.")
+            Empty("Sem HRV neste período. Com o relógio no pulso à noite, o app mede sozinho entre 0h e 6h.")
         } else {
             HrvChart(u.hrv, period.from(vm.zone), period.to(vm.zone), vm.zone, selected) { selected = it }
-            Legend(listOf(StressColors.hrv() to "RMSSD (vazado: abaixo da faixa)"))
+            Legend(listOf(StressColors.hrv() to "RMSSD do dia (vazado: abaixo da faixa)"))
             selected?.let { i ->
                 val p = u.hrv[i]
-                val t = Instant.ofEpochMilli(p.timeMillis).atZone(vm.zone).format(dateTimeFmt)
+                val t = Instant.ofEpochMilli(p.timeMillis).atZone(vm.zone).format(DateTimeFormatter.ofPattern("dd/MM"))
                 val band = if (p.low != null && p.high != null) " · faixa ${num(p.low, 0)}–${num(p.high, 0)} ms" else " · faixa em formação"
-                Text("$t: ${num(p.rmssdMs, 0)} ms · ${num(p.meanHr, 0)} bpm$band",
+                Text("$t: ${num(p.rmssdMs, 0)} ms$band",
                     style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp))
             }
         }
     }
+    var stressSel by remember(period) { mutableStateOf<Int?>(null) }
+    ChartCard("Estresse ao longo do dia (checagens automáticas)") {
+        if (u.stress.isEmpty()) {
+            Empty("Sem checagens neste período. O relógio mede sozinho de hora em hora, das 7h às 23h, quando você está parado.")
+        } else {
+            StressDayChart(u.stress, period.from(vm.zone), period.to(vm.zone), period.hourly, vm.zone, stressSel) { stressSel = it }
+            Legend(listOf(StressColors.eda() to "Índice de estresse (faixa clara: 7–12, típico em repouso)"))
+            stressSel?.let { i ->
+                val p = u.stress[i]
+                val t = Instant.ofEpochMilli(p.row.timeMillis).atZone(vm.zone).format(dateTimeFmt)
+                val pct = p.pct?.let { " · $it% (seu mês)" } ?: ""
+                val eda = p.row.edaPeaksPerMin?.let { " · EDA ${num(it, 1)} picos/min" } ?: ""
+                Text("$t: índice ${num(p.stressIndex, 1)}$pct · HRV ${num(p.row.rmssdMs, 0)} ms · ${num(p.row.meanHr, 0)} bpm$eda",
+                    style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp))
+            }
+        }
+    }
+    val detail = stressSel?.let { u.stress.getOrNull(it)?.row } ?: u.measurements.lastOrNull { it.ibis != null }
+    detail?.let { MeasurementDetail(it, vm) }
+    TagEffectsCard(vm)
     ChartCard("Atividade eletrodérmica (EDA) por sessão") {
         if (u.eda.isEmpty()) {
             Empty("Sem sessões de EDA neste período. Inicie uma no relógio (tela Ativação) ou numa corrida.")
@@ -585,5 +615,237 @@ private fun StatusCard(vm: PhoneViewModel, onUv: () -> Unit, onExport: () -> Uni
             }
             OutlinedButton(onClick = onExport) { Text("Exportar CSV") }
         }
+    }
+}
+
+// ---------------- Estresse: hoje, etiquetas, detalhe e efeitos ----------------
+
+@Composable
+private fun TodayCard(vm: PhoneViewModel) {
+    val t by vm.today.collectAsStateWithLifecycle()
+    val s = t ?: return
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Hoje", style = MaterialTheme.typography.titleSmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                Column {
+                    Text(s.energyPct?.let { "$it%" } ?: "—", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold)
+                    Text("energia", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Column {
+                    Text(s.stressPct?.let { "$it%" } ?: "—", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold)
+                    Text("estresse", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            val hrv = s.hrvToday?.let {
+                "HRV ${if (s.fromNight) "da noite" else "de hoje"}: ${num(it, 0)} ms" + (s.status?.let { st -> " · ${st.label.lowercase()}" } ?: "")
+            } ?: "Sem HRV de hoje ainda: o relógio mede sozinho de madrugada."
+            Text(hrv, style = MaterialTheme.typography.bodyMedium)
+            s.lastStressAt?.let {
+                Text("Última checagem de estresse: ${Instant.ofEpochMilli(it).atZone(vm.zone).format(dateTimeFmt)}",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (s.hrvToday != null) Text(s.advice, style = MaterialTheme.typography.bodyMedium)
+            if (s.energyPct == null || s.stressPct == null) {
+                Text("Energia e estresse são percentis pessoais: aparecem depois de 7 noites e 10 checagens.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TagsCard(vm: PhoneViewModel) {
+    val tags by vm.recentTags.collectAsStateWithLifecycle()
+    val today = LocalDate.now(vm.zone)
+    var day by rememberSaveable { mutableIntStateOf(0) }
+    val d = today.minusDays(day.toLong())
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+        Column(Modifier.padding(12.dp)) {
+            Text("Etiquetas do dia", style = MaterialTheme.typography.titleSmall)
+            Text("Marque o que aconteceu; o app mostra o efeito na sua recuperação da manhã seguinte.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                FilterChip(selected = day == 0, onClick = { day = 0 }, label = { Text("Hoje") })
+                FilterChip(selected = day == 1, onClick = { day = 1 }, label = { Text("Ontem") })
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                net.extrasensors.phone.stats.StressDaily.TAGS.forEach { tag ->
+                    val on = tags.any { it.epochDay == d.toEpochDay() && it.tag == tag }
+                    FilterChip(selected = on, onClick = { vm.toggleTag(d, tag, !on) }, label = { Text(tag) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MeasurementDetail(row: net.extrasensors.phone.data.HrvRow, vm: PhoneViewModel) {
+    val ibis = row.ibiList()
+    if (ibis.size < 10) return
+    val kind = when (row.context) { 1 -> "noturna"; 2 -> "checagem de estresse"; else -> "manual" }
+    ChartCard("Detalhe da medição · ${Instant.ofEpochMilli(row.timeMillis).atZone(vm.zone).format(dateTimeFmt)} ($kind)") {
+        Text(
+            listOfNotNull(
+                "RMSSD ${num(row.rmssdMs, 0)} ms",
+                row.sdnnMs?.let { "SDNN ${num(it, 0)} ms" },
+                row.pnn50?.let { "pNN50 ${num(it, 0)}%" },
+                row.stressIndex?.let { "índice de estresse ${num(it, 1)}" },
+                "${num(row.meanHr, 0)} bpm",
+            ).joinToString(" · "),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text("Intervalos entre batimentos", style = MaterialTheme.typography.labelMedium)
+        Tachogram(ibis)
+        Text("Histograma (faixas de 50 ms)", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 8.dp))
+        IbiHistogram(ibis)
+        Text("Histograma concentrado numa faixa estreita = pouca variação = mais ativação (índice de estresse maior).",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun TagEffectsCard(vm: PhoneViewModel) {
+    val effects by vm.tagEffects.collectAsStateWithLifecycle()
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Efeito das etiquetas na recuperação (90 dias)", style = MaterialTheme.typography.titleSmall)
+            if (effects.isEmpty()) {
+                Text("Ainda sem dados suficientes: cada etiqueta precisa de 3 dias marcados e 3 sem marcar, com HRV na manhã seguinte.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            effects.forEach { e ->
+                val color = if (e.changePct < -5) MaterialTheme.colorScheme.error else if (e.changePct > 5) ChartColors.skin() else MaterialTheme.colorScheme.onSurface
+                Text("${e.tag}: ${if (e.changePct >= 0) "+" else "−"}${kotlin.math.abs(e.changePct)}% na HRV da manhã seguinte (${e.taggedDays} dias)",
+                    style = MaterialTheme.typography.bodyMedium, color = color)
+            }
+        }
+    }
+}
+
+// ---------------- Sono e pressão (Health Connect) ----------------
+
+/** Pede acesso ao Health Connect ou explica como ligar; mostra [content] quando há permissão. */
+@Composable
+private fun HealthGate(vm: PhoneViewModel, what: String, content: @Composable (HealthUi) -> Unit) {
+    val h by vm.health.collectAsStateWithLifecycle()
+    val launcher = rememberLauncherForActivityResult(
+        androidx.health.connect.client.PermissionController.createRequestPermissionResultContract(),
+    ) { vm.refreshHealth() }
+    val lifecycleState by androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val resumed = lifecycleState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+    LaunchedEffect(resumed) { if (resumed) vm.refreshHealth() }
+    val u = h ?: return
+    when {
+        u.status == net.extrasensors.phone.health.HealthConnect.Status.UNAVAILABLE ->
+            Empty("Health Connect indisponível neste celular.")
+        u.status == net.extrasensors.phone.health.HealthConnect.Status.NEEDS_UPDATE ->
+            Empty("Atualize o Health Connect pela Play Store para ver $what.")
+        !u.granted -> Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Ver $what do Samsung Health", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "O app lê (só lê) do Health Connect o sono, a pressão arterial e a FC de repouso que o Samsung Health mede " +
+                        "no relógio. No Samsung Health, ative a sincronização: Configurações › Health Connect › permitir que o " +
+                        "Samsung Health grave sono, pressão arterial e frequência cardíaca.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Button(onClick = { launcher.launch(net.extrasensors.phone.health.HealthConnect.PERMISSIONS) }) {
+                    Text("Permitir acesso ao Health Connect")
+                }
+            }
+        }
+        u.error != null -> Empty(u.error)
+        else -> content(u)
+    }
+}
+
+@Composable
+private fun SleepTab(vm: PhoneViewModel) {
+    var selected by remember { mutableStateOf<Int?>(null) }
+    HealthGate(vm, "o sono") { u ->
+        val n = u.nights
+        if (n.isEmpty()) {
+            Empty("Sem noites de sono no período. Durma com o relógio e confira a sincronização do Samsung Health com o Health Connect.")
+            return@HealthGate
+        }
+        val rhr = u.restingHr.map { it.second }
+        StatGrid(
+            listOf(
+                Triple("Sono médio", duration(n.map { it.asleepMs }.average().toLong()), "${n.size} noite(s)"),
+                Triple("Eficiência média", "${n.map { it.efficiency }.average().toInt()}%", "dormindo / na cama"),
+                Triple("Profundo médio", duration(n.map { it.deepMs }.average().toLong()), null),
+                Triple("REM médio", duration(n.map { it.remMs }.average().toLong()), null),
+                Triple("FC de repouso", rhr.takeIf { it.isNotEmpty() }?.let { "${it.average().toInt()} bpm" } ?: "—", null),
+            )
+        )
+        ChartCard("Sono por noite (data do despertar)") {
+            SleepChart(n, selected) { selected = it }
+            Legend(listOf(HealthColors.Deep to "Profundo", HealthColors.Light to "Leve", HealthColors.Rem to "REM", HealthColors.Awake to "Acordado"))
+            selected?.let { i ->
+                val x = n[i]
+                val hrv = u.recovery[x.date]?.let { " · HRV da manhã ${num(it, 0)} ms" } ?: ""
+                Text(
+                    "${x.date.format(DateTimeFormatter.ofPattern("dd/MM"))}: ${duration(x.asleepMs)} dormindo " +
+                        "(profundo ${duration(x.deepMs)}, REM ${duration(x.remMs)}, acordado ${duration(x.awakeMs)}) · " +
+                        "eficiência ${x.efficiency}%$hrv",
+                    style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+        }
+        Text(
+            "O sono é o que mais mexe na HRV da manhã: toque numa noite para ver as duas juntas. Fases vêm do Samsung Health.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun PressureTab(vm: PhoneViewModel) {
+    HealthGate(vm, "a pressão") { u ->
+        val r = u.bp
+        if (r.isEmpty()) {
+            Empty("Sem medições de pressão nos últimos 90 dias. As medições do relógio (Samsung Health) aparecem aqui se ele as publicar no Health Connect.")
+            return@HealthGate
+        }
+        val last = r.last()
+        val cat = net.extrasensors.phone.stats.HealthStats.category(last.systolic, last.diastolic)
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Última medição · ${Instant.ofEpochMilli(last.time).atZone(vm.zone).format(dateTimeFmt)}", style = MaterialTheme.typography.titleSmall)
+                Text("${num(last.systolic, 0)} / ${num(last.diastolic, 0)} mmHg", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold)
+                Text(cat.label, style = MaterialTheme.typography.titleMedium,
+                    color = if (cat.ordinal >= net.extrasensors.phone.stats.BpCategory.GRADE1.ordinal) MaterialTheme.colorScheme.error else ChartColors.skin())
+                Text(
+                    "Pressão de pulso ${num(net.extrasensors.phone.stats.HealthStats.pulsePressure(last), 0)} mmHg · " +
+                        "pressão média ${num(net.extrasensors.phone.stats.HealthStats.meanArterial(last), 0)} mmHg",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+        val avg = net.extrasensors.phone.stats.BpReading(0, r.map { it.systolic }.average(), r.map { it.diastolic }.average())
+        StatGrid(
+            listOf(
+                Triple("Média (90 dias)", "${num(avg.systolic, 0)}/${num(avg.diastolic, 0)}",
+                    net.extrasensors.phone.stats.HealthStats.category(avg.systolic, avg.diastolic).label),
+                Triple("Medições", "${r.size}", null),
+            )
+        )
+        ChartCard("Pressão arterial (90 dias) · tracejado: 140/90") {
+            BpChart(r, vm.zone)
+            Legend(listOf(HealthColors.Sys to "Sistólica", HealthColors.Dia to "Diastólica"))
+        }
+        r.takeLast(10).reversed().forEach {
+            val c = net.extrasensors.phone.stats.HealthStats.category(it.systolic, it.diastolic)
+            Text("${Instant.ofEpochMilli(it.time).atZone(vm.zone).format(dateTimeFmt)}: ${num(it.systolic, 0)}/${num(it.diastolic, 0)} · ${c.label}",
+                style = MaterialTheme.typography.bodyMedium)
+        }
+        Text(
+            "Classificação da diretriz ESC/ESH 2018 (vale a categoria mais alta entre sistólica e diastólica). A medição do " +
+                "relógio depende da calibração mensal com aparelho de braço e não substitui a medição clínica. Em dúvida, procure um médico.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }

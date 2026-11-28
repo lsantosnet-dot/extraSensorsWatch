@@ -16,7 +16,7 @@ import org.robolectric.annotation.Config
 class MigrationTest {
 
     @Test
-    fun `migra v1 ate v3 preservando dados`() {
+    fun `migra v1 ate v4 preservando dados`() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val name = "migration-test.db"
         ctx.deleteDatabase(name)
@@ -53,6 +53,11 @@ class MigrationTest {
             room.stress().upsertSession(EdaSessionEntity(20, null, 0, 20))
             room.stress().upsertPoint(EdaPointEntity(30, 20, 2.0, 1.9, 2.1, 1))
             assertEquals(1, room.stress().hrvAfter(0, 10).size)
+            // v4: contexto e métricas.
+            room.stress().insertHrv(HrvEntity(timeMillis = 11, rmssdMs = 40.0, meanHr = 60.0, beats = 60, durationMs = 60_000,
+                context = 2, stressIndex = 9.0, ibis = "800,850"))
+            assertEquals(2, room.stress().hrvAfter(0, 10).last().context)
+            assertEquals(11L, room.stress().lastOfContext(2))
             assertEquals(1, room.stress().pointsAfter(0, 10).size)
         }
         room.close()

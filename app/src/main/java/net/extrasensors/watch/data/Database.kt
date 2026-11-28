@@ -49,6 +49,15 @@ data class HrvEntity(
     val meanHr: Double,
     val beats: Int,
     val durationMs: Long,
+    /** 0 = manual, 1 = automática noturna, 2 = automática diurna (checagem de estresse). */
+    @ColumnInfo(defaultValue = "0") val context: Int = 0,
+    val sdnnMs: Double? = null,
+    val pnn50: Double? = null,
+    val stressIndex: Double? = null,
+    /** Intervalos aceitos (ms), separados por vírgula. */
+    val ibis: String? = null,
+    val edaPeaksPerMin: Double? = null,
+    val edaMean: Double? = null,
 )
 
 /** Sessão de atividade eletrodérmica. source: 0 = manual, 1 = corrida (tela Suor). */
@@ -234,6 +243,9 @@ interface StressDao {
     @Query("SELECT * FROM hrv_measurement WHERE timeMillis >= :since ORDER BY timeMillis")
     suspend fun hrvSince(since: Long): List<HrvEntity>
 
+    @Query("SELECT MAX(timeMillis) FROM hrv_measurement WHERE context = :context")
+    suspend fun lastOfContext(context: Int): Long?
+
     @Query("DELETE FROM hrv_measurement WHERE timeMillis < :before")
     suspend fun deleteHrvBefore(before: Long)
 
@@ -304,7 +316,7 @@ interface SweatDao {
         EdaSessionEntity::class,
         EdaPointEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -353,9 +365,20 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** v3 → v4: HRV com contexto (manual/noturna/diurna), métricas, IBIs e EDA da checagem. */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `hrv_measurement` ADD COLUMN `context` INTEGER NOT NULL DEFAULT 0")
+                listOf("sdnnMs", "pnn50", "stressIndex", "edaPeaksPerMin", "edaMean").forEach {
+                    db.execSQL("ALTER TABLE `hrv_measurement` ADD COLUMN `$it` REAL")
+                }
+                db.execSQL("ALTER TABLE `hrv_measurement` ADD COLUMN `ibis` TEXT")
+            }
+        }
+
         fun create(context: Context, name: String = "sensors.db"): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, name)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
     }
 }

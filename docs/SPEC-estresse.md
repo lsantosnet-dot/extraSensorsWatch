@@ -57,3 +57,53 @@ Etapa 3, aprovada na conversa. Relógio 1.6 e celular 1.3.
   - estresse acumulado: recuperação baixa e ativação alta juntas;
   - dados insuficientes geram um pedido de mais medições em vez de conclusão.
 - **Guia "Como usar e analisar HRV e EDA":** fica recolhido. Explica a regra de comparar com você mesmo, o protocolo de medição, a leitura de cada sinal, a combinação dos dois, como o resumo decide e os limites (não é diagnóstico).
+
+## 6. Medição automática, energia e estresse (relógio 1.7, celular 1.5)
+
+Pedido: medir sozinho, sem precisar apertar nada no relógio.
+
+### Medições automáticas (relógio)
+
+- **Quando:** a cada alarme de 5 min, o serviço verifica se é hora de medir. Só mede com o relógio no pulso e **em repouso**: desvio da aceleração abaixo de 0,25 m/s² em 6 s, pelo acelerômetro, sem permissão extra.
+  - **HRV noturna:** 0h–6h, a cada 30 min. A mediana da noite é a **recuperação** daquela manhã.
+  - **Checagem de estresse:** 7h–23h, a cada hora. Grava 1 min de HRV e, se o relógio tiver o sensor, a EDA no mesmo minuto.
+- **Quando não mede:** durante corrida, subida, sessão de EDA ou medição manual. Se a medição falhar (poucos batimentos válidos), tenta de novo em 10 min; se houver movimento, no próximo alarme.
+- **Requisito:** a medição em segundo plano ligada (o serviço é quem agenda os alarmes).
+- **Ajustes:** "HRV noturna automática" e "Estresse automático de hora em hora" (os dois ligados por padrão).
+- **Diagnóstico:** mostra a última tentativa e o resultado.
+
+### Métricas por medição
+
+- Cada medição guarda os intervalos aceitos, **SDNN**, **pNN50** e o **índice de estresse**: o de Baevsky na forma do Kubios, √(AMo / (2·Mo·MxDMn)), com histograma de 50 ms. Em repouso costuma ficar perto de 7–12.
+
+### Energia e estresse em %
+
+São percentis pessoais, nunca escalas fechadas:
+
+- **Energia:** em quantas das suas últimas 30 noites a HRV ficou abaixo da de hoje. Exige 7 noites.
+- **Estresse:** em quantas das suas checagens dos últimos 30 dias o índice de estresse ficou abaixo do da checagem mais recente. Exige 10 checagens.
+
+### Conselho do dia e resumo da manhã
+
+- **Conselho do dia:** regras simples sobre a recuperação (abaixo da faixa ou energia abaixo de 25%; acima da faixa ou acima de 75%; normal).
+- **Resumo da manhã:** substitui o lembrete das 7h. Mostra a HRV da noite, a energia, a situação e o conselho. Sem dados da noite, pede uma medição manual.
+
+### Celular
+
+- **Aba Estresse:**
+  - cartão "Hoje" (energia, estresse e conselho);
+  - **etiquetas do dia** (álcool, treino forte, dormi mal, café à tarde, refeição tarde, estresse no trabalho, doente, viagem) para hoje e ontem;
+  - **efeito de cada etiqueta** na recuperação da manhã seguinte, nos últimos 90 dias, com no mínimo 3 dias com e 3 sem;
+  - gráfico de recuperação diária e gráfico do **estresse ao longo do dia**;
+  - **detalhe da medição** (tacograma e histograma).
+- **Abas Sono e Pressão,** lidas do **Health Connect** (só leitura), que recebe os dados do Samsung Health:
+  - sono por noite com fases e eficiência, cruzado com a HRV da manhã;
+  - FC de repouso;
+  - pressão arterial medida no relógio, com classificação **ESC/ESH 2018**, pressão de pulso e pressão média.
+- **Pré-requisito:** ligar no Samsung Health a sincronização com o Health Connect.
+
+### Sincronização e bancos
+
+- Sincronização na versão 3 (HRV com contexto, métricas e intervalos), lendo as versões 1 e 2.
+- Relógio na versão 4 do banco, celular na versão 3, ambos com migração testada.
+- O CSV inclui o tipo de cada medição, as métricas e `etiquetas.csv`.

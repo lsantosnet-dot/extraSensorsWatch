@@ -44,8 +44,32 @@ data class SkinReading(val timeMillis: Long, val celsius: Double)
 
 data class SunscreenApplication(val timeMillis: Long)
 
-/** Medição de HRV (1 min parado): RMSSD em ms, batimento médio e batimentos válidos usados. */
-data class HrvMeasurement(val timeMillis: Long, val rmssdMs: Double, val meanHr: Double, val beats: Int, val durationMs: Long)
+/**
+ * Medição de HRV de 1 min: RMSSD em ms, batimento médio e batimentos válidos usados.
+ * [context]: 0 = manual, 1 = automática noturna, 2 = automática diurna (checagem de estresse).
+ * [ibis]: intervalos entre batimentos aceitos (ms), para SDNN, histograma e tacograma.
+ * [edaPeaksPerMin]/[edaMean]: EDA gravada junto, nas checagens diurnas (se o relógio tiver o sensor).
+ */
+data class HrvMeasurement(
+    val timeMillis: Long,
+    val rmssdMs: Double,
+    val meanHr: Double,
+    val beats: Int,
+    val durationMs: Long,
+    val context: Int = HrvContext.MANUAL,
+    val sdnnMs: Double? = null,
+    val pnn50: Double? = null,
+    val stressIndex: Double? = null,
+    val ibis: List<Int> = emptyList(),
+    val edaPeaksPerMin: Double? = null,
+    val edaMean: Double? = null,
+)
+
+object HrvContext {
+    const val MANUAL = 0
+    const val NIGHT = 1
+    const val DAY = 2
+}
 
 /** Sessão de atividade eletrodérmica. [source]: 0 = manual, 1 = corrida da tela Suor. */
 data class EdaSession(val startedAt: Long, val endedAt: Long?, val source: Int, val updatedAt: Long)
@@ -102,11 +126,12 @@ data class SyncAck(
 
 /** Codificação binária compacta + gzip. Versionada para permitir evoluir o formato. */
 object SyncCodec {
-    /** v1: sol, pele e protetor. v2: + HRV e EDA. A leitura aceita as duas. */
-    private const val VERSION = 2
+    /** v1: sol, pele e protetor. v2: + HRV e EDA. v3: HRV com contexto, métricas e IBIs. A leitura aceita todas. */
+    private const val VERSION = 3
 
     fun encode(p: SyncPayload, version: Int = VERSION): ByteArray {
-        require(version == VERSION || (version == 1 && p.hrv.isEmpty() && p.edaSessions.isEmpty() && p.edaPoints.isEmpty()))
+        require(version in 1..VERSION)
+        require(version != 1 || (p.hrv.isEmpty() && p.edaSessions.isEmpty() && p.edaPoints.isEmpty()))
         val bytes = ByteArrayOutputStream()
         DataOutputStream(GZIPOutputStream(bytes)).use { out ->
             out.writeInt(version)
@@ -126,6 +151,12 @@ object SyncCodec {
             p.hrv.forEach {
                 out.writeLong(it.timeMillis); out.writeDouble(it.rmssdMs); out.writeDouble(it.meanHr)
                 out.writeInt(it.beats); out.writeLong(it.durationMs)
+                if (version >= 3) {
+                    out.writeInt(it.context)
+                    out.writeDouble(it.sdnnMs ?: -1.0); out.writeDouble(it.pnn50 ?: -1.0); out.writeDouble(it.stressIndex ?: -1.0)
+                    out.writeInt(it.ibis.size); it.ibis.forEach(out::writeShort)
+                    out.writeDouble(it.edaPeaksPerMin ?: -1.0); out.writeDouble(it.edaMean ?: -1.0)
+                }
             }
             out.writeInt(p.edaSessions.size)
             p.edaSessions.forEach {
@@ -153,8 +184,15 @@ object SyncCodec {
             val skin = List(inp.readInt()) { SkinReading(inp.readLong(), inp.readDouble()) }
             val apps = List(inp.readInt()) { SunscreenApplication(inp.readLong()) }
             if (v == 1) return SyncPayload(buckets, days, skin, apps)
+            fun opt(d: Double) = d.takeIf { it >= 0 }
             val hrv = List(inp.readInt()) {
-                HrvMeasurement(inp.readLong(), inp.readDouble(), inp.readDouble(), inp.readInt(), inp.readLong())
+                val base = HrvMeasurement(inp.readLong(), inp.readDouble(), inp.readDouble(), inp.readInt(), inp.readLong())
+                if (v < 3) base else base.copy(
+                    context = inp.readInt(),
+                    sdnnMs = opt(inp.readDouble()), pnn50 = opt(inp.readDouble()), stressIndex = opt(inp.readDouble()),
+                    ibis = List(inp.readInt()) { inp.readShort().toInt() and 0xFFFF },
+                    edaPeaksPerMin = opt(inp.readDouble()), edaMean = opt(inp.readDouble()),
+                )
             }
             val sessions = List(inp.readInt()) {
                 val start = inp.readLong(); val end = inp.readLong(); val src = inp.readInt(); val upd = inp.readLong()

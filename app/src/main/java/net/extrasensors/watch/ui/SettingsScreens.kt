@@ -78,7 +78,7 @@ enum class NumericSetting(
     HEIGHT("Altura", "cm", 1.0, 100.0, 230.0, 0),
     WEIGHT("Peso", "kg", 0.5, 30.0, 250.0, 1),
     AGE("Idade", "anos", 1.0, 10.0, 100.0, 0),
-    HRV_TIME("Horário do lembrete de HRV", "", 15.0, 0.0, 23.0 * 60 + 45, 0),
+    HRV_TIME("Horário do resumo da manhã", "", 15.0, 0.0, 23.0 * 60 + 45, 0),
     ;
 
     fun get(s: AppSettings): Double? = when (this) {
@@ -195,7 +195,13 @@ fun SettingsListScreen(
 
             item { ListHeader { Text("Recuperação (HRV)", color = net.extrasensors.watch.ui.pages.HrvColor) } }
             item {
-                Toggle("Lembrete diário de HRV", s.hrvReminder) { v -> scope.launch { g.settings.setHrvReminder(v) } }
+                Toggle("HRV noturna automática (0h–6h)", s.autoNight) { v -> scope.launch { g.settings.setAutoNight(v) } }
+            }
+            item {
+                Toggle("Estresse automático de hora em hora (7h–23h)", s.autoDay) { v -> scope.launch { g.settings.setAutoDay(v) } }
+            }
+            item {
+                Toggle("Resumo da manhã", s.hrvReminder) { v -> scope.launch { g.settings.setHrvReminder(v) } }
             }
             item { SettingButton(NumericSetting.HRV_TIME.title, NumericSetting.HRV_TIME.format(s.hrvReminderMin.toDouble())) { onEdit(NumericSetting.HRV_TIME) } }
 
@@ -428,6 +434,8 @@ fun DiagnosticsScreen(g: AppGraph) {
         AboutItem("Bateria", if (unrestricted) "sem restrição" else "otimizada pelo sistema (pode atrasar a coleta)")
         AboutItem("Previsão de UV até", lastUv?.let { t(it) } ?: "sem previsão")
         AboutItem("Último envio ao celular", t(d?.syncPushAt))
+        val auto by g.state.diagAuto.collectAsStateWithLifecycle(null)
+        AboutItem("Medição automática", auto?.let { "${t(it.first)}: ${it.second}" } ?: "nenhuma tentativa ainda")
         // Retorno visível: a coleta leva até ~20 s (duas tentativas de 10 s).
         var sampling by remember { mutableStateOf<Long?>(null) }
         var feedback by remember { mutableStateOf<String?>(null) }
@@ -528,7 +536,8 @@ fun AboutScreen() {
         AboutItem("Som", "Não é um SPL certificado. Calibre o offset comparando com um medidor no celular.")
         AboutItem("Pele", "Temperatura da pele do pulso. Não é temperatura corporal.")
         AboutItem("Altitude", "Depende da pressão ao nível do mar (p0). Calibre pelo GPS ou com uma altitude conhecida. A altitude do GPS tem precisão de 5 a 15 m.")
-        AboutItem("HRV", "RMSSD de 1 min parado, pelos intervalos entre batimentos do sensor óptico. Meça sempre no mesmo horário. Faixa pessoal: média ± desvio dos 7 dias anteriores. Não é diagnóstico.")
+        AboutItem("HRV", "RMSSD de 1 min parado, pelos intervalos entre batimentos do sensor óptico. Automática: de madrugada a cada 30 min (a mediana da noite é a sua recuperação) e de dia a cada hora (estresse), sempre em repouso. Faixa pessoal: média ± desvio dos 7 dias anteriores. Não é diagnóstico.")
+        AboutItem("Energia e estresse %", "Percentis pessoais: energia = quantas das suas últimas 30 noites tiveram HRV menor que a de hoje; estresse = quantas das suas medições diurnas dos últimos 30 dias tiveram índice de estresse menor que a mais recente. Precisam de 7 noites e 10 medições.")
         AboutItem("EDA", "Condutância da pele (µS) e picos de ativação. Muda com temperatura, suor e aperto da pulseira: compare você com você.")
     }
 }

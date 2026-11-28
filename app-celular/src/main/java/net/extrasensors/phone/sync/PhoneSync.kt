@@ -47,7 +47,12 @@ object PhoneSync {
         dao.upsertDays(p.days.map { SunDayRow(it.epochDay, it.totalMs) })
         dao.upsertSkin(p.skin.map { SkinRow(it.timeMillis, it.celsius) })
         dao.upsertSunscreen(p.applications.map { SunscreenRow(it.timeMillis) })
-        dao.upsertHrv(p.hrv.map { HrvRow(it.timeMillis, it.rmssdMs, it.meanHr, it.beats, it.durationMs) })
+        dao.upsertHrv(p.hrv.map {
+            HrvRow(
+                it.timeMillis, it.rmssdMs, it.meanHr, it.beats, it.durationMs, it.context, it.sdnnMs, it.pnn50,
+                it.stressIndex, it.ibis.takeIf { l -> l.isNotEmpty() }?.joinToString(","), it.edaPeaksPerMin, it.edaMean,
+            )
+        })
         dao.upsertEdaSessions(p.edaSessions.map { EdaSessionRow(it.startedAt, it.endedAt, it.source) })
         dao.upsertEdaPoints(p.edaPoints.map { EdaPointRow(it.timeMillis, it.sessionStart, it.mean, it.min, it.max, it.peaks) })
 

@@ -63,8 +63,17 @@ class PhoneRenderTest {
                 SkinRow(day.atTime(2 + i * 4, 0).atZone(zone).toInstant().toEpochMilli(), 33.2 + 0.4 * sin(i + d * 0.3))
             })
             if (d % 3 == 0) dao.upsertSunscreen(listOf(SunscreenRow(noon - 3_600_000L)))
-            val wake = day.atTime(7, 0).atZone(zone).toInstant().toEpochMilli()
-            dao.upsertHrv(listOf(HrvRow(wake, 45 + 10 * sin(d * 0.9) - (if (d == 1) 18 else 0), 60 + 3 * sin(d.toDouble()), 62, 60_000)))
+            // Noite automática (3 medições) e checagens de estresse de hora em hora.
+            val nightBase = 52 + 8 * sin(d * 0.9) - (if (d == 0) 16 else 0)
+            dao.upsertHrv((2..4).map { h ->
+                HrvRow(day.atTime(h, 0).atZone(zone).toInstant().toEpochMilli(), nightBase + h, 55.0, 60, 60_000, context = 1)
+            })
+            dao.upsertHrv((8..20 step 2).map { h ->
+                val si = 9 + 4 * sin(h / 3.0 + d) + (if (h in 14..16) 5 else 0)
+                val ibis = List(70) { i -> 820 + ((i * 37) % 9 - 4) * (60 / si).toInt() }
+                HrvRow(day.atTime(h, 0).atZone(zone).toInstant().toEpochMilli(), 600 / si, 72.0, 70, 60_000, context = 2,
+                    sdnnMs = 30.0, pnn50 = 8.0, stressIndex = si, ibis = ibis.joinToString(","), edaPeaksPerMin = 2.0 + si / 10)
+            })
             if (d == 2) {
                 val st = day.atTime(15, 0).atZone(zone).toInstant().toEpochMilli()
                 dao.upsertEdaSessions(listOf(EdaSessionRow(st, st + 20 * 60_000L, 0)))
@@ -101,5 +110,6 @@ class PhoneRenderTest {
     @Test fun solHoje() = shot("sol-hoje", null, "Hoje")
     @Test fun pele7dias() = shot("pele-7dias", "Pele", null)
     @Test fun estresse30dias() = shot("estresse-30dias", "Estresse", "30 dias")
+    @Test fun estresseHoje() = shot("estresse-hoje", "Estresse", "Hoje")
     @Test fun estresseGuia() = shot("estresse-guia", "Estresse", null, click = "Como usar e analisar HRV e EDA")
 }

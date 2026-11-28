@@ -10,13 +10,15 @@ import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.launch
 import net.extrasensors.watch.R
 import net.extrasensors.watch.data.AppSettings
+import net.extrasensors.watch.domain.Format
+import net.extrasensors.watch.domain.Recovery
 import net.extrasensors.watch.graph
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
-/** Lembrete diário para medir a HRV no mesmo horário (padrão 7h). */
+/** Resumo da manhã (padrão 7h): recuperação da noite e conselho do dia, ou lembrete para medir. */
 object HrvReminder {
     private fun intent(context: Context) = PendingIntent.getBroadcast(
         context, 7, Intent(context, HrvReminderReceiver::class.java),
@@ -44,12 +46,32 @@ class HrvReminderReceiver : BroadcastReceiver() {
         val pending = goAsync()
         context.graph.appScope.launch {
             try {
-                val s = context.graph.settings.current()
+                val g = context.graph
+                val s = g.settings.current()
                 if (s.hrvReminder) {
+                    // Com HRV noturna automática: resumo da manhã com o conselho do dia.
+                    // Sem dados da noite: lembrete para medir 1 min.
+                    val now = System.currentTimeMillis()
+                    val zone = ZoneId.systemDefault()
+                    val summary = Recovery.summarize(
+                        g.db.stress().hrvSince(now - 40L * 86_400_000), LocalDate.now(zone), zone, now,
+                    )
+                    val (title, text) = if (summary.fromNight && summary.hrvToday != null) {
+                        val parts = listOfNotNull(
+                            "HRV da noite ${Format.number(summary.hrvToday)} ms",
+                            summary.energyPct?.let { "energia $it%" },
+                            summary.status?.label?.lowercase(),
+                        )
+                        "Recuperação de hoje" to (parts.joinToString(" · ") + ". " + summary.advice)
+                    } else {
+                        "Medir a recuperação" to
+                            "Sem medição noturna válida (relógio solto ou fora do pulso?). Meça 1 min parado agora."
+                    }
                     val n = NotificationCompat.Builder(context, Notifications.CH_HRV)
                         .setSmallIcon(R.drawable.ic_stat)
-                        .setContentTitle("Medir a recuperação")
-                        .setContentText("1 min parado, sentado ou deitado, para a HRV de hoje.")
+                        .setContentTitle(title)
+                        .setContentText(text)
+                        .setStyle(NotificationCompat.BigTextStyle().bigText(text))
                         .setContentIntent(Notifications.openAppIntent(context, Notifications.PAGE_HRV))
                         .setAutoCancel(true)
                         .setCategory(NotificationCompat.CATEGORY_REMINDER)

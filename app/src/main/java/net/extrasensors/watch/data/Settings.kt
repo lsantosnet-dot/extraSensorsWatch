@@ -45,6 +45,9 @@ data class AppSettings(
     val hrvReminderMin: Int = 7 * 60,
     /** Calibrar a altitude pelo GPS ao iniciar uma sessão de subida. */
     val gpsOnClimb: Boolean = true,
+    /** Medições automáticas: HRV noturna (0h–6h, a cada 30 min) e checagem de estresse (7h–23h, a cada hora). */
+    val autoNight: Boolean = true,
+    val autoDay: Boolean = true,
     val uvAlerts: Boolean = true,
     val heightCm: Float? = null,
     val weightKg: Float? = null,
@@ -73,6 +76,8 @@ class SettingsRepository(private val context: Context) {
         val hrvReminder = booleanPreferencesKey("hrv_reminder")
         val hrvReminderMin = intPreferencesKey("hrv_reminder_min")
         val gpsOnClimb = booleanPreferencesKey("gps_on_climb")
+        val autoNight = booleanPreferencesKey("auto_night")
+        val autoDay = booleanPreferencesKey("auto_day")
         val uvAlerts = booleanPreferencesKey("uv_alerts")
         val height = floatPreferencesKey("height_cm")
         val weight = floatPreferencesKey("weight_kg")
@@ -96,6 +101,8 @@ class SettingsRepository(private val context: Context) {
             hrvReminder = p[K.hrvReminder] ?: d.hrvReminder,
             hrvReminderMin = p[K.hrvReminderMin] ?: d.hrvReminderMin,
             gpsOnClimb = p[K.gpsOnClimb] ?: d.gpsOnClimb,
+            autoNight = p[K.autoNight] ?: d.autoNight,
+            autoDay = p[K.autoDay] ?: d.autoDay,
             uvAlerts = p[K.uvAlerts] ?: d.uvAlerts,
             heightCm = p[K.height],
             weightKg = p[K.weight],
@@ -117,6 +124,8 @@ class SettingsRepository(private val context: Context) {
     suspend fun setBackground(v: Boolean) = context.settingsStore.edit { it[K.background] = v }
     suspend fun setHrvReminder(v: Boolean) = context.settingsStore.edit { it[K.hrvReminder] = v }
     suspend fun setHrvReminderMin(v: Int) = context.settingsStore.edit { it[K.hrvReminderMin] = v }
+    suspend fun setAutoNight(v: Boolean) = context.settingsStore.edit { it[K.autoNight] = v }
+    suspend fun setAutoDay(v: Boolean) = context.settingsStore.edit { it[K.autoDay] = v }
     suspend fun setGpsOnClimb(v: Boolean) = context.settingsStore.edit { it[K.gpsOnClimb] = v }
     suspend fun setSkinType(v: SkinType) = context.settingsStore.edit { it[K.skinType] = v.ordinal }
     suspend fun setUvAlerts(v: Boolean) = context.settingsStore.edit { it[K.uvAlerts] = v }
@@ -152,6 +161,8 @@ class StateRepository(private val context: Context) {
         val diagSampleError = stringPreferencesKey("diag_sample_error")
         val diagServiceStartAt = longPreferencesKey("diag_service_start_at")
         val gpsCalAt = longPreferencesKey("gps_cal_at")
+        val diagAutoAt = longPreferencesKey("diag_auto_at")
+        val diagAutoMsg = stringPreferencesKey("diag_auto_msg")
         val gpsCalAlt = doublePreferencesKey("gps_cal_alt")
         val gpsCalAcc = doublePreferencesKey("gps_cal_acc")
         val lastUvRequest = longPreferencesKey("last_uv_request")
@@ -239,6 +250,17 @@ class StateRepository(private val context: Context) {
         it[K.gpsCalAt] = t
         it[K.gpsCalAlt] = altitude
         it[K.gpsCalAcc] = accuracy
+    }
+
+    /** Última tentativa de medição automática e o resultado. */
+    val diagAuto: Flow<Pair<Long, String>?> = context.stateStore.data.map { p ->
+        val t = p[K.diagAutoAt] ?: return@map null
+        t to (p[K.diagAutoMsg] ?: "")
+    }
+
+    suspend fun setDiagAuto(t: Long, msg: String) = context.stateStore.edit {
+        it[K.diagAutoAt] = t
+        it[K.diagAutoMsg] = msg
     }
 
     suspend fun setDiagServiceStart(t: Long) = context.stateStore.edit { it[K.diagServiceStartAt] = t }

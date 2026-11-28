@@ -86,7 +86,7 @@ fun HrvPage(g: AppGraph, measure: () -> Unit, reset: () -> Unit) {
             return@PermissionGate
         }
         val h = history ?: run { Loading(label, HrvColor); return@PermissionGate }
-        val all = h.map { HrvMeasurement(it.timeMillis, it.rmssdMs, it.meanHr, it.beats, it.durationMs) }
+        val all = h.map { net.extrasensors.watch.domain.Recovery.toShared(it) }
         RoundPage {
             PageLabel("$label · HRV", HrvColor)
             when (val p = phase) {
@@ -108,17 +108,35 @@ fun HrvPage(g: AppGraph, measure: () -> Unit, reset: () -> Unit) {
                     ActionButton("Tentar de novo", HrvColor, measure)
                 }
                 HrvPhase.Idle -> {
+                    val zone = ZoneId.systemDefault()
+                    val sum = net.extrasensors.watch.domain.Recovery.summarize(h, java.time.LocalDate.now(zone), zone, now)
                     val last = h.lastOrNull()
-                    if (last == null) {
-                        Secondary("Meça 1 min ao acordar", Palette.Primary, 16.sp, top = 10.dp)
-                        Secondary("Sempre no mesmo horário, parado.")
-                    } else {
-                        BigValue(Format.number(last.rmssdMs), "ms")
-                        Secondary("RMSSD · ${whenText(last.timeMillis)}", Palette.Support, 13.sp)
-                        BaselinePill(all, last.timeMillis, last.rmssdMs)
-                        val recent = h.takeLast(14).map { it.rmssdMs }
-                        if (recent.size >= 2) Sparkline(recent, HrvColor, "RMSSD das últimas medições", minRange = 10.0)
+                    when {
+                        sum.hrvToday != null -> {
+                            BigValue(Format.number(sum.hrvToday), "ms")
+                            Secondary(if (sum.fromNight) "HRV da noite" else "medida hoje", Palette.Support, 13.sp)
+                            sum.status?.let { st ->
+                                val c = when (st) { HrvStatus.BELOW -> Palette.Sound; HrvStatus.NORMAL -> HrvColor; HrvStatus.ABOVE -> Palette.Skin }
+                                Pill(st.label, c, textColor = c)
+                            }
+                        }
+                        last != null -> {
+                            BigValue(Format.number(last.rmssdMs), "ms")
+                            Secondary("RMSSD · ${whenText(last.timeMillis)}", Palette.Support, 13.sp)
+                            BaselinePill(all.filter { it.context == last.context }, last.timeMillis, last.rmssdMs)
+                        }
+                        else -> {
+                            Secondary("Medindo sozinho", Palette.Primary, 16.sp, top = 10.dp)
+                            Secondary("De madrugada e de hora em hora, quando você está parado. Nada a fazer.")
+                        }
                     }
+                    val pcts = listOfNotNull(
+                        sum.energyPct?.let { "energia $it%" },
+                        sum.stressPct?.let { "estresse $it%" },
+                    )
+                    if (pcts.isNotEmpty()) Secondary(pcts.joinToString(" · "), Palette.Primary, 14.sp, top = 6.dp)
+                    sum.lastStressAt?.let { Secondary("última checagem de estresse ${whenText(it)}", size = 11.sp) }
+                    if (sum.hrvToday != null) Secondary(sum.advice, Palette.Support, 12.sp, top = 4.dp)
                     ActionButton("Medir agora (1 min)", HrvColor, measure)
                 }
             }

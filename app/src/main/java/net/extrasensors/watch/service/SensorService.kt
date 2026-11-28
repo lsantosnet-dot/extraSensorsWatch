@@ -25,6 +25,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.coroutineScope
+import net.extrasensors.shared.HrvContext
+import net.extrasensors.shared.HrvMetricsCalc
+import net.extrasensors.watch.sensor.MotionSource
 import net.extrasensors.watch.AppGraph
 import net.extrasensors.watch.ClimbLive
 import net.extrasensors.watch.Permissions
@@ -376,7 +380,8 @@ class SensorService : LifecycleService() {
     fun onAlarm() {
         val lock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "extrasensors:alarm")
-        lock.acquire(60_000)
+        // Pressão (até 20 s), pele sob demanda (até 30 s) e checagem de repouso (6 s) cabem em 2 min.
+        lock.acquire(120_000)
         scheduleAlarm()
         lifecycleScope.launch {
             try {
@@ -388,6 +393,9 @@ class SensorService : LifecycleService() {
                     periodicSkin()
                     WatchSync.requestUvIfStale(this@SensorService)
                     WatchSync.push(this@SensorService)
+                }
+                if (settings.autoNight || settings.autoDay) {
+                    runCatching { maybeAutoMeasure() }.onFailure { Log.w(TAG, "Medição automática", it) }
                 }
             } catch (t: Throwable) {
                 Log.w(TAG, "Falha no alarme", t)
@@ -697,7 +705,8 @@ class SensorService : LifecycleService() {
     }
 
     private fun otherSessionsBusy(): Boolean =
-        g.live.hrv.value is HrvPhase.Measuring || g.live.eda.value != null || g.live.gps.value is GpsPhase.Searching
+        g.live.hrv.value is HrvPhase.Measuring || g.live.eda.value != null || g.live.gps.value is GpsPhase.Searching ||
+            autoJob?.isActive == true
 
     private fun releaseSessionLockIfIdle() {
         val sweatBusy = g.live.sweat.value is SweatPhase.Running || g.live.sweat.value is SweatPhase.Calculating
@@ -726,7 +735,7 @@ class SensorService : LifecycleService() {
     // ---------------- HRV (1 min parado) ----------------
 
     private fun startHrv() {
-        if (hrvJob?.isActive == true) return
+        if (hrvJob?.isActive == true || autoJob?.isActive == true) return
         if (!healthPermitted()) {
             g.live.hrv.value = HrvPhase.Error("Permissão de sensores de saúde negada.")
             return
@@ -735,36 +744,123 @@ class SensorService : LifecycleService() {
         g.live.hrv.value = HrvPhase.Measuring(startedAt, 0)
         holdSessionLock()
         hrvJob = lifecycleScope.launch {
-            val ibis = mutableListOf<Int>()
-            var firstAt: Long? = null
-            var failure: String? = null
-            // Até 75 s: espera o sensor estabilizar e grava 60 s a partir do primeiro intervalo válido.
-            stoppable { withTimeoutOrNull(HRV_DURATION_MS + 15_000) {
-                g.heart.samples().collect { smp ->
-                    when (smp) {
-                        is HeartSample.Failure -> { failure = smp.message; throw StopCollect }
-                        is HeartSample.Ibis -> {
-                            val now = System.currentTimeMillis()
-                            if (firstAt == null) firstAt = now
-                            ibis += smp.ibis
-                            g.live.hrv.value = HrvPhase.Measuring(startedAt, ibis.size)
-                            if (now - firstAt >= HRV_DURATION_MS) throw StopCollect
-                        }
+            val r = recordHrv(HrvContext.MANUAL, withEda = false) { beats -> g.live.hrv.value = HrvPhase.Measuring(startedAt, beats) }
+            g.live.hrv.value = when (r) {
+                is HrvOutcome.Failed -> HrvPhase.Error(r.message)
+                is HrvOutcome.Saved -> {
+                    Notifications.cancel(this@SensorService, Notifications.ID_HRV)
+                    HrvPhase.Done(r.entity.rmssdMs, r.entity.meanHr, r.entity.beats)
+                }
+            }
+            releaseSessionLockIfIdle()
+        }
+    }
+
+    private sealed interface HrvOutcome {
+        data class Saved(val entity: HrvEntity) : HrvOutcome
+        data class Failed(val message: String) : HrvOutcome
+    }
+
+    /**
+     * Grava 60 s de intervalos entre batimentos (espera até 15 s o sensor estabilizar) e, se
+     * [withEda], a EDA no mesmo minuto. Calcula RMSSD, SDNN, pNN50 e índice de estresse e salva.
+     */
+    private suspend fun recordHrv(context: Int, withEda: Boolean, onProgress: (Int) -> Unit = {}): HrvOutcome = coroutineScope {
+        val startedAt = System.currentTimeMillis()
+        val edaReadings = mutableListOf<EdaSample.Reading>()
+        val edaJobLocal = if (withEda) launch {
+            g.eda.samples().collect { if (it is EdaSample.Reading) edaReadings += it }
+        } else null
+        val ibis = mutableListOf<Int>()
+        var firstAt: Long? = null
+        var failure: String? = null
+        stoppable { withTimeoutOrNull(HRV_DURATION_MS + 15_000) {
+            g.heart.samples().collect { smp ->
+                when (smp) {
+                    is HeartSample.Failure -> { failure = smp.message; throw StopCollect }
+                    is HeartSample.Ibis -> {
+                        val now = System.currentTimeMillis()
+                        if (firstAt == null) firstAt = now
+                        ibis += smp.ibis
+                        onProgress(ibis.size)
+                        if (now - firstAt >= HRV_DURATION_MS) throw StopCollect
                     }
                 }
-            } }
-            val result = Hrv.rmssd(ibis)
-            g.live.hrv.value = when {
-                failure != null -> HrvPhase.Error(failure)
-                result == null -> HrvPhase.Error("Poucos batimentos válidos (${ibis.size}). Fique parado, com o relógio firme, e tente de novo.")
-                else -> {
-                    val end = System.currentTimeMillis()
-                    g.db.stress().insertHrv(
-                        HrvEntity(timeMillis = end, rmssdMs = result.rmssdMs, meanHr = result.meanHr, beats = result.beats, durationMs = end - startedAt)
-                    )
-                    Notifications.cancel(this@SensorService, Notifications.ID_HRV)
-                    lifecycleScope.launch { WatchSync.push(this@SensorService, force = true) }
-                    HrvPhase.Done(result.rmssdMs, result.meanHr, result.beats)
+            }
+        } }
+        edaJobLocal?.cancel()
+        val result = Hrv.rmssd(ibis)
+        when {
+            failure != null -> HrvOutcome.Failed(failure)
+            result == null -> HrvOutcome.Failed("Poucos batimentos válidos (${ibis.size}). Fique parado, com o relógio firme, e tente de novo.")
+            else -> {
+                val end = System.currentTimeMillis()
+                val metrics = HrvMetricsCalc.compute(result.accepted)
+                var edaPeaks: Double? = null
+                var edaMean: Double? = null
+                if (edaReadings.size >= 20) {
+                    val agg = EdaAggregator()
+                    var peaks = 0
+                    edaReadings.forEach { r -> agg.add(r.timeMillis, r.microsiemens)?.let { peaks += it.peaks } }
+                    agg.flush()?.let { peaks += it.peaks }
+                    val minutes = (edaReadings.last().timeMillis - edaReadings.first().timeMillis) / 60_000.0
+                    if (minutes > 0.5) edaPeaks = peaks / minutes
+                    edaMean = edaReadings.map { it.microsiemens }.average()
+                }
+                val entity = HrvEntity(
+                    timeMillis = end, rmssdMs = result.rmssdMs, meanHr = result.meanHr, beats = result.beats,
+                    durationMs = end - startedAt, context = context,
+                    sdnnMs = metrics?.sdnnMs, pnn50 = metrics?.pnn50, stressIndex = metrics?.stressIndex,
+                    ibis = result.accepted.joinToString(","), edaPeaksPerMin = edaPeaks, edaMean = edaMean,
+                )
+                g.db.stress().insertHrv(entity)
+                lifecycleScope.launch { WatchSync.push(this@SensorService, force = true) }
+                HrvOutcome.Saved(entity)
+            }
+        }
+    }
+
+    // ---------------- Medições automáticas (sem apertar nada) ----------------
+
+    private var autoJob: Job? = null
+    private val lastAutoAttempt = mutableMapOf<Int, Long>()
+
+    /**
+     * Chamado a cada alarme de 5 min. Mede sozinho, só com o relógio no pulso e em repouso:
+     * - HRV noturna: 0h–6h, a cada 30 min (recuperação; a mediana da noite vira a "HRV da manhã");
+     * - checagem de estresse: 7h–23h, a cada hora, HRV de 1 min + EDA no mesmo minuto (se houver sensor).
+     * Não mede durante corrida, subida, sessão de EDA ou medição manual.
+     */
+    private suspend fun maybeAutoMeasure() {
+        if (autoJob?.isActive == true || hrvJob?.isActive == true) return
+        if (!onWrist || !healthPermitted()) return
+        if (g.live.sweat.value is SweatPhase.Running || g.live.climb.value != null) return
+        val hour = java.time.ZonedDateTime.now(zone).hour
+        val (ctx, interval) = when {
+            settings.autoNight && hour in 0..5 -> HrvContext.NIGHT to 30 * 60_000L
+            settings.autoDay && hour in 7..22 -> HrvContext.DAY to 60 * 60_000L
+            else -> return
+        }
+        val now = System.currentTimeMillis()
+        val last = maxOf(g.db.stress().lastOfContext(ctx) ?: 0L, lastAutoAttempt[ctx] ?: 0L)
+        if (now - last < interval) return
+        val std = g.motion.motionStd() ?: return
+        if (std > MotionSource.STILL_STD) {
+            g.state.setDiagAuto(now, "em movimento (${"%.2f".format(std)} m/s²), tento de novo em 5 min")
+            return
+        }
+        lastAutoAttempt[ctx] = now
+        val withEda = ctx == HrvContext.DAY && edaJob?.isActive != true && edaPermitted() &&
+            g.eda.isSupported().getOrDefault(false)
+        holdSessionLock()
+        autoJob = lifecycleScope.launch {
+            val r = recordHrv(ctx, withEda)
+            when (r) {
+                is HrvOutcome.Saved -> g.state.setDiagAuto(now, "medição ${if (ctx == HrvContext.NIGHT) "noturna" else "de estresse"} gravada")
+                is HrvOutcome.Failed -> {
+                    // Tenta de novo antes do intervalo cheio (em 10 min).
+                    lastAutoAttempt[ctx] = now - interval + 10 * 60_000L
+                    g.state.setDiagAuto(now, "falhou: ${r.message}")
                 }
             }
             releaseSessionLockIfIdle()

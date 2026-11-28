@@ -85,6 +85,7 @@ class AppGraph(val context: Context) {
     val light = AndroidLightSource(context)
     val offBody = AndroidOffBodySource(context)
     val steps = AndroidStepCounterSource(context)
+    val motion = net.extrasensors.watch.sensor.MotionSource(context)
     val sound = AndroidSoundSource(context)
 
     val health = SamsungHealthManager(context)

@@ -53,8 +53,9 @@ object WeeklyStress {
         val end = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
 
         // HRV da semana com a faixa pessoal de cada medição.
-        val week = StressStats.hrvSeries(hrvAll, weekStart, end)
-        val prev = StressStats.hrvSeries(hrvAll, prevStart, weekStart)
+        // Recuperação diária: mediana da HRV noturna (ou a manual do dia); checagens diurnas ficam de fora.
+        val week = StressDaily.recoverySeries(hrvAll, weekStart, end, zone)
+        val prev = StressDaily.recoverySeries(hrvAll, prevStart, weekStart, zone)
         val lastPerDay = week.groupBy { day(it.timeMillis, zone) }.toSortedMap().mapValues { it.value.last() }
         val daysBelow = lastPerDay.values.count { it.status == HrvStatus.BELOW }
         val streak = lastPerDay.values.reversed().takeWhile { it.status == HrvStatus.BELOW }.count()
@@ -80,7 +81,7 @@ object WeeklyStress {
         when {
             week.size < 3 -> insights += Insight(
                 Tone.INFO,
-                "Poucas medições de HRV nesta semana (${week.size}). Meça 1 min ao acordar, todo dia, para o resumo ficar confiável.",
+                "Poucos dias com HRV nesta semana (${week.size}). Com o relógio no pulso à noite, o app mede sozinho; ou meça 1 min ao acordar.",
             )
             week.none { it.status != null } -> insights += Insight(
                 Tone.INFO,
