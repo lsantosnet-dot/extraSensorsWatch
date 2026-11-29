@@ -23,8 +23,8 @@ android {
         applicationId = "net.extrasensors.watch"
         minSdk = 34
         targetSdk = 37
-        versionCode = 8
-        versionName = "1.7"
+        versionCode = 9
+        versionName = "1.8"
     }
 
     signingConfigs {

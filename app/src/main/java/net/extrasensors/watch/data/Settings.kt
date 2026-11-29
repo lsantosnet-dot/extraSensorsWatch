@@ -44,10 +44,20 @@ data class AppSettings(
     val hrvReminder: Boolean = true,
     val hrvReminderMin: Int = 7 * 60,
     /** Calibrar a altitude pelo GPS ao iniciar uma sessão de subida. */
-    val gpsOnClimb: Boolean = true,
+    val gpsOnClimb: Boolean = false,
     /** Medições automáticas: HRV noturna (0h–6h, a cada 30 min) e checagem de estresse (7h–23h, a cada hora). */
-    val autoNight: Boolean = true,
-    val autoDay: Boolean = true,
+    val autoNight: Boolean = false,
+    val autoDay: Boolean = false,
+    /**
+     * Recursos em segundo plano (economia de bateria). Padrão: só Sol/UV e pele (a cada 30 min).
+     * [pressureBg]: amostra de pressão a cada 5 min (tendência de chuva).
+     * [skinBg]: temperatura da pele em segundo plano; [skinContinuous]: leitura contínua (gasta mais).
+     * [edaWithRun]: EDA junto com a corrida da tela Suor.
+     */
+    val pressureBg: Boolean = false,
+    val skinBg: Boolean = true,
+    val skinContinuous: Boolean = false,
+    val edaWithRun: Boolean = false,
     val uvAlerts: Boolean = true,
     val heightCm: Float? = null,
     val weightKg: Float? = null,
@@ -78,6 +88,10 @@ class SettingsRepository(private val context: Context) {
         val gpsOnClimb = booleanPreferencesKey("gps_on_climb")
         val autoNight = booleanPreferencesKey("auto_night")
         val autoDay = booleanPreferencesKey("auto_day")
+        val pressureBg = booleanPreferencesKey("pressure_bg")
+        val skinBg = booleanPreferencesKey("skin_bg")
+        val skinContinuous = booleanPreferencesKey("skin_continuous")
+        val edaWithRun = booleanPreferencesKey("eda_with_run")
         val uvAlerts = booleanPreferencesKey("uv_alerts")
         val height = floatPreferencesKey("height_cm")
         val weight = floatPreferencesKey("weight_kg")
@@ -103,6 +117,10 @@ class SettingsRepository(private val context: Context) {
             gpsOnClimb = p[K.gpsOnClimb] ?: d.gpsOnClimb,
             autoNight = p[K.autoNight] ?: d.autoNight,
             autoDay = p[K.autoDay] ?: d.autoDay,
+            pressureBg = p[K.pressureBg] ?: d.pressureBg,
+            skinBg = p[K.skinBg] ?: d.skinBg,
+            skinContinuous = p[K.skinContinuous] ?: d.skinContinuous,
+            edaWithRun = p[K.edaWithRun] ?: d.edaWithRun,
             uvAlerts = p[K.uvAlerts] ?: d.uvAlerts,
             heightCm = p[K.height],
             weightKg = p[K.weight],
@@ -125,6 +143,10 @@ class SettingsRepository(private val context: Context) {
     suspend fun setHrvReminder(v: Boolean) = context.settingsStore.edit { it[K.hrvReminder] = v }
     suspend fun setHrvReminderMin(v: Int) = context.settingsStore.edit { it[K.hrvReminderMin] = v }
     suspend fun setAutoNight(v: Boolean) = context.settingsStore.edit { it[K.autoNight] = v }
+    suspend fun setPressureBg(v: Boolean) = context.settingsStore.edit { it[K.pressureBg] = v }
+    suspend fun setSkinBg(v: Boolean) = context.settingsStore.edit { it[K.skinBg] = v }
+    suspend fun setSkinContinuous(v: Boolean) = context.settingsStore.edit { it[K.skinContinuous] = v }
+    suspend fun setEdaWithRun(v: Boolean) = context.settingsStore.edit { it[K.edaWithRun] = v }
     suspend fun setAutoDay(v: Boolean) = context.settingsStore.edit { it[K.autoDay] = v }
     suspend fun setGpsOnClimb(v: Boolean) = context.settingsStore.edit { it[K.gpsOnClimb] = v }
     suspend fun setSkinType(v: SkinType) = context.settingsStore.edit { it[K.skinType] = v.ordinal }

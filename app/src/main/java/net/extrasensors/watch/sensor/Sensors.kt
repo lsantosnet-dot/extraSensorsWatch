@@ -87,9 +87,8 @@ class AndroidPressureSource(context: Context) : PressureSource {
 
 class AndroidLightSource(context: Context) : LightSource {
     private val sm = context.getSystemService(SensorManager::class.java)
-    // Prefere a variante "wake-up", quando existe, para receber eventos com a CPU dormindo.
-    private val sensor: Sensor? =
-        sm.getDefaultSensor(Sensor.TYPE_LIGHT, true) ?: sm.getDefaultSensor(Sensor.TYPE_LIGHT)
+    // Variante comum (sem "wake-up"): a versão que acorda o processador a cada mudança de luz gastava muita bateria.
+    private val sensor: Sensor? = sm.getDefaultSensor(Sensor.TYPE_LIGHT)
     override val available get() = sensor != null
 
     override fun readings(batchLatencyUs: Int): Flow<SensorReading> =

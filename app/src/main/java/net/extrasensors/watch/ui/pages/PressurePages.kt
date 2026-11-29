@@ -135,10 +135,10 @@ fun RainPage(g: AppGraph, openSettings: () -> Unit) {
     val history by vm.history.collectAsStateWithLifecycle()
     val running by vm.serviceRunning.collectAsStateWithLifecycle()
     val h = history ?: run { Loading(label, Palette.Rain); return }
-    if (!h.settings.background) {
+    if (!h.settings.background || !h.settings.pressureBg) {
         StateMessage(
-            label, Palette.Rain, "Medição em segundo plano desligada",
-            "A tendência precisa de amostras a cada 5 min.", "Abrir Ajustes", openSettings,
+            label, Palette.Rain, "Pressão em segundo plano desligada",
+            "A tendência precisa de amostras a cada 5 min. Ligue em Ajustes › Recursos.", "Abrir Ajustes", openSettings,
         )
         return
     }

@@ -104,6 +104,23 @@ Também há uma **complicação "Sol"** para o mostrador, com o tempo desde o pr
 
 Detalhes em [`docs/SPEC-estresse.md`](docs/SPEC-estresse.md).
 
+## Economia de bateria (relógio 1.8)
+
+Por padrão, o serviço em segundo plano faz só o essencial: **Sol/UV** e **temperatura da pele** (uma medição a cada 30 min). Os outros recursos continuam no app e voltam a qualquer momento em **Ajustes › Recursos em segundo plano**:
+
+| Recurso | Padrão | O que gasta quando ligado |
+|---|---|---|
+| Sol e UV | ligado | Sensor de luz em lotes de 60 s (sem acordar o processador); fica acordado só sob luz forte no pulso |
+| Temperatura da pele (a cada 30 min) | ligado | Uma medição curta a cada 30 min, no pulso |
+| Pele contínua | desligado | Sensor de pele ligado o tempo todo |
+| Pressão e chuva | desligado | 10 s de barômetro a cada 5 min |
+| HRV noturna automática | desligado | 1 min de batimento a cada 30 min, 0h–6h |
+| Estresse automático de hora em hora | desligado | 1 min de batimento + EDA por hora, 7h–23h |
+| EDA junto com a corrida | desligado | Sensor de EDA durante a corrida |
+| GPS ao iniciar a Subida | desligado | Até 2 min de GPS por sessão |
+
+As telas que você abre (barômetro, luz, som, subida, HRV manual, EDA manual) não gastam nada enquanto estão fechadas.
+
 ## Decisões técnicas
 
 ### SDK

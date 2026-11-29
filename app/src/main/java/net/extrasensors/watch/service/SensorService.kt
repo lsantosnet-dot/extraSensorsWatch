@@ -20,6 +20,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -231,7 +232,9 @@ class SensorService : LifecycleService() {
             lifecycleScope.launch {
                 runCatching {
                     // Batching de até 20 s no hardware para poupar bateria.
-                    g.light.readings(batchLatencyUs = 20_000_000).collect { r ->
+                    // Sensor sem "wake-up" e lotes de 60 s: a luz não acorda o processador a cada mudança.
+                    // Com a CPU dormindo, o alarme de 5 min recolhe as leituras guardadas no hardware.
+                    g.light.readings(batchLatencyUs = 60_000_000).collect { r ->
                         // Ao cruzar o limiar, fecha o intervalo anterior com o lux antigo, para
                         // os até 30 s no escuro não contarem como sol (e vice-versa).
                         val crossed = isBright() != isBright(r.value)
@@ -260,12 +263,13 @@ class SensorService : LifecycleService() {
             while (isActive) {
                 tick()
                 // Redundância: se o alarme de 5 min atrasar (Doze), o próprio tick amostra.
-                if (System.currentTimeMillis() - lastSampleAt > 6 * 60_000L) {
+                if (settings.pressureBg && System.currentTimeMillis() - lastSampleAt > 6 * 60_000L) {
                     launch { runCatching { samplePressure() } }
                 }
                 delay(TICK_MS)
             }
         }
+        // Leitura contínua da pele só se ligada em Ajustes; senão, uma medição sob demanda a cada 30 min.
         lifecycleScope.launch { skinContinuousLoop() }
         onAlarm()
     }
@@ -388,9 +392,9 @@ class SensorService : LifecycleService() {
                 g.state.setDiagAlarm(System.currentTimeMillis())
                 skinWake.trySend(Unit)
                 if (settings.background) {
-                    samplePressure()
+                    if (settings.pressureBg) samplePressure()
                     tick()
-                    periodicSkin()
+                    if (settings.skinBg) periodicSkin()
                     WatchSync.requestUvIfStale(this@SensorService)
                     WatchSync.push(this@SensorService)
                 }
@@ -470,6 +474,11 @@ class SensorService : LifecycleService() {
     private suspend fun skinContinuousLoop() {
         val backoff = Backoff(SKIN_RETRY_MIN_MS, SKIN_RETRY_MAX_MS)
         while (currentCoroutineContext().isActive) {
+            if (!(settings.background && settings.skinBg && settings.skinContinuous)) {
+                // Desligada em Ajustes: espera (sem acordar a CPU) e confere de novo.
+                waitSkinUntil(System.currentTimeMillis() + SKIN_POLL_MS)
+                continue
+            }
             if (!healthPermitted()) {
                 waitSkinUntil(System.currentTimeMillis() + SKIN_POLL_MS)
                 continue
@@ -494,7 +503,7 @@ class SensorService : LifecycleService() {
         var lastFailure: String? = null
         skinContinuousCollecting = true
         try {
-            g.skin.continuous().collect { m ->
+            g.skin.continuous().takeWhile { settings.skinBg && settings.skinContinuous }.collect { m ->
                 when (m) {
                     is SkinMeasurement.Success -> {
                         gotSuccess = true
@@ -653,7 +662,7 @@ class SensorService : LifecycleService() {
             g.live.sweat.value = SweatPhase.Running(startedAt)
             refreshNotification()
             // Grava a EDA junto com a corrida, se o relógio tiver o sensor e a permissão.
-            if (g.live.eda.value == null && edaPermitted() && g.eda.isSupported().getOrDefault(false)) startEda(source = 1)
+            if (settings.edaWithRun && g.live.eda.value == null && edaPermitted() && g.eda.isSupported().getOrDefault(false)) startEda(source = 1)
             if (g.steps.available && Permissions.granted(this@SensorService, Manifest.permission.ACTIVITY_RECOGNITION)) {
                 val window = ArrayDeque<Pair<Long, Float>>()
                 var lastFeed = 0L

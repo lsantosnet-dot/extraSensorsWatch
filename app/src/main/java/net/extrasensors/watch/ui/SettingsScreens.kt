@@ -154,13 +154,34 @@ fun SettingsListScreen(
         ScalingLazyColumn(state = listState, contentPadding = padding, modifier = Modifier.fillMaxSize()) {
             item { ListHeader { Text("Ajustes") } }
 
+            item { ListHeader { Text("Recursos em segundo plano") } }
+            item {
+                Text(
+                    "Ligado só o necessário economiza bateria. Telas abertas (barômetro, luz, som) não gastam nada fora delas.",
+                    color = Palette.Secondary, fontSize = 12.sp, textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                )
+            }
+            item {
+                Toggle("Sol e UV (medição em segundo plano)", s.background) { v ->
+                    scope.launch {
+                        g.settings.setBackground(v)
+                        if (v) ServiceController.startIfEnabled(g.context) else ServiceController.stopBackground(g.context)
+                    }
+                }
+            }
+            item { Toggle("Temperatura da pele (a cada 30 min)", s.skinBg) { v -> scope.launch { g.settings.setSkinBg(v) } } }
+            item { Toggle("Pele contínua (gasta mais)", s.skinContinuous) { v -> scope.launch { g.settings.setSkinContinuous(v) } } }
+            item { Toggle("Pressão e chuva (a cada 5 min)", s.pressureBg) { v -> scope.launch { g.settings.setPressureBg(v) } } }
+            item { Toggle("HRV noturna automática", s.autoNight) { v -> scope.launch { g.settings.setAutoNight(v) } } }
+            item { Toggle("Estresse automático de hora em hora", s.autoDay) { v -> scope.launch { g.settings.setAutoDay(v) } } }
+            item { Toggle("EDA junto com a corrida", s.edaWithRun) { v -> scope.launch { g.settings.setEdaWithRun(v) } } }
+            item { Toggle("GPS ao iniciar a Subida", s.gpsOnClimb) { v -> scope.launch { g.settings.setGpsOnClimb(v) } } }
+
             item { ListHeader { Text("Barômetro e chuva", color = Palette.Baro) } }
             item { SettingButton(NumericSetting.P0.title, NumericSetting.P0.format(s.p0)) { onEdit(NumericSetting.P0) } }
             item { SettingButton("Calibrar por altitude conhecida", "calcula p0 a partir da pressão atual", onCalibrate) }
             item { SettingButton("Calibrar pelo GPS", "altitude do GPS, sem internet", onGps) }
-            item {
-                Toggle("GPS ao iniciar a Subida", s.gpsOnClimb) { v -> scope.launch { g.settings.setGpsOnClimb(v) } }
-            }
             item { SettingButton(NumericSetting.RAPID_FALL.title, NumericSetting.RAPID_FALL.format(s.rapidFall)) { onEdit(NumericSetting.RAPID_FALL) } }
             item { SettingButton(NumericSetting.BAND.title, NumericSetting.BAND.format(s.band)) { onEdit(NumericSetting.BAND) } }
             item {
@@ -195,25 +216,11 @@ fun SettingsListScreen(
 
             item { ListHeader { Text("Recuperação (HRV)", color = net.extrasensors.watch.ui.pages.HrvColor) } }
             item {
-                Toggle("HRV noturna automática (0h–6h)", s.autoNight) { v -> scope.launch { g.settings.setAutoNight(v) } }
-            }
-            item {
-                Toggle("Estresse automático de hora em hora (7h–23h)", s.autoDay) { v -> scope.launch { g.settings.setAutoDay(v) } }
-            }
-            item {
                 Toggle("Resumo da manhã", s.hrvReminder) { v -> scope.launch { g.settings.setHrvReminder(v) } }
             }
             item { SettingButton(NumericSetting.HRV_TIME.title, NumericSetting.HRV_TIME.format(s.hrvReminderMin.toDouble())) { onEdit(NumericSetting.HRV_TIME) } }
 
             item { ListHeader { Text("Geral") } }
-            item {
-                Toggle("Medição em segundo plano", s.background) { v ->
-                    scope.launch {
-                        g.settings.setBackground(v)
-                        if (v) ServiceController.startIfEnabled(g.context) else ServiceController.stopBackground(g.context)
-                    }
-                }
-            }
             item { SettingButton("Diagnóstico", "serviço, alarmes e amostras", onDiagnostics) }
             item { SettingButton("Sobre as medições", null, onAbout) }
         }
